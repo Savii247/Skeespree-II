@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Skee-Ball Arcade</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 12px;
+    background: #121218;
+    color: #f5f5f7;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    user-select: none;
+    touch-action: none;
+  }
+  #hud {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    margin-bottom: 8px;
+    font-weight: 700;
+    font-size: 15px;
+  }
+  #controls, #mod-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    max-width: 410px;
+  }
+  select, button {
+    background: #232533;
+    color: #f5f5f7;
+    border: 1px solid #555a75;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  button.active {
+    background: #ffb703;
+    color: #121218;
+    border-color: #ffb703;
+  }
+  #mod-banner {
+    width: 360px;
+    max-width: 94vw;
+    background: #1d202d;
+    border: 1px solid #3c425c;
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    text-align: center;
+  }
+  #mod-banner strong { color: #ffd166; }
+  #game-wrap { position: relative; }
+  canvas {
+    border: 4px solid #333748;
+    border-radius: 10px;
+    display: block;
+    background: #1b365d;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+    max-width: 94vw;
+    height: auto;
+  }
+  #hint, #credit {
+    margin-top: 6px;
+    font-size: 11px;
+    color: #b7bccd;
+    text-align: center;
+    max-width: 390px;
+  }
+  #message {
+    display: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(18, 18, 24, 0.96);
+    border: 2px solid #ffd166;
+    padding: 20px;
+    border-radius: 10px;
+    text-align: center;
+    width: 255px;
+  }
+  #message h2 { margin: 0 0 8px; color: #ffd166; }
+  #message p { margin: 0 0 14px; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <span>Lvl: <span id="lvl">1</span></span>
+  <span>Score: <span id="score">0</span>/<span id="target">150</span></span>
+  <span>Balls: <span id="balls">5</span></span>
+</div>
+
+<div id="controls">
+  <select id="theme-select" title="Board Color">
+    <option value="blue" selected>Blue Board</option>
+    <option value="red">Red Board</option>
+    <option value="white">White Board</option>
+  </select>
+  <select id="track-select" title="Resistor Anthems Track">
+    <option value="audio/01_A_Night_Of_Dizzy_Spells.mp3">01 - A Night Of Dizzy Spells</option>
+    <option value="audio/02_Underclocked.mp3">02 - Underclocked</option>
+    <option value="audio/03_Chibi_Ninja.mp3">03 - Chibi Ninja</option>
+    <option value="audio/10_Arpanauts.mp3">10 - Arpanauts</option>
+    <option value="audio/13_Digital_Native.mp3">13 - Digital Native</option>
+    <option value="audio/14_Jumpshot.mp3">14 - Jumpshot</option>
+  </select>
+  <button id="audio-btn" type="button">Music: OFF</button>
+</div>
+
+<div id="mod-banner">Round Modifier: <strong>Loading...</strong></div>
+
+<div id="mod-actions">
+  <button id="dunk-btn" type="button" style="display:none;">Slam Dunk (1 left)</button>
+  <button id="reroll-btn" type="button">Reroll Mod</button>
+</div>
+
+<div id="game-wrap">
+  <canvas id="gameCanvas" width="360" height="560"></canvas>
+  <div id="message">
+    <h2 id="msg-title"></h2>
+    <p id="msg-body"></p>
+    <button id="msg-btn" type="button" onclick="nextAction()">Continue</button>
+  </div>
+</div>
+
+<div id="hint">
+  Swipe/drag up to roll • Or use ←/→ + Space • Slam Dunk: tap button, then tap any hole
+</div>
+<div id="credit">
+  Music: Eric Skiff — Resistor Anthems (CC-BY, ericskiff.com/music; synth fallback if MP3s not uploaded)
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const themeSelect = document.getElementById('theme-select');
+const trackSelect = document.getElementById('track-select');
+const audioBtn = document.getElementById('audio-btn');
+const dunkBtn = document.getElementById('dunk-btn');
+const rerollBtn = document.getElementById('reroll-btn');
+const modBanner = document.getElementById('mod-banner');
+
+const THEMES = {
+  blue: {
+    lane: '#2b5b9e', rampTop: '#13294b', rampBottom: '#3a72c2', lip: '#0c1a30',
+    ring1: '#1e467a', rim1: '#0f2442', ring2: '#275999', rim2: '#132d52',
+    ring3: '#326eb8', rim3: '#183966', hole: '#090d16', text: '#eef5ff'
+  },
+  red: {
+    lane: '#9e2b2b', rampTop: '#4d1111', rampBottom: '#c43b3b', lip: '#330909',
+    ring1: '#7a1f1f', rim1: '#3d0d0d', ring2: '#962727', rim2: '#4d1212',
+    ring3: '#b33232', rim3: '#5e1717', hole: '#140505', text: '#fff0f0'
+  },
+  white: {
+    lane: '#d8dee9', rampTop: '#9aa5b4', rampBottom: '#eef2f7', lip: '#6c7787',
+    ring1: '#c6cedb', rim1: '#7d8796', ring2: '#d5dce6', rim2: '#8b95a3',
+    ring3: '#e4eaf2', rim3: '#9aa4b2', hole: '#1b2028', text: '#141820'
+  }
+};
+
+const MODIFIER_GROUPS = [
+  {
+    name: 'Group 1 (Physics)',
+    items: [
+      { id: 'heavy',  label: 'Heavy Ball (Grey Dumbbell, 1.25x pts)', mult: 1.25 },
+      { id: 'light',  label: 'Light Ball (White Feather, 1.15x pts)', mult: 1.15 },
+      { id: 'bouncy', label: 'Bouncy Ball (Wild Ricochets, 1.3x pts)', mult: 1.3 }
+    ]
+  },
+  {
+    name: 'Group 2 (Shape & Size)',
+    items: [
+      { id: 'big_holes', label: 'Bigger Holes (0.9x pts)', mult: 0.9 },
+      { id: 'big_ball',  label: 'Bigger Ball (1.2x pts)', mult: 1.2 },
+      { id: 'die_ball',  label: 'Die Ball (Square & Tumbling, 1.35x pts)', mult: 1.35 }
+    ]
+  },
+  {
+    name: 'Group 3 (Special Holes)',
+    items: [
+      { id: 'slam_dunk',   label: '1x Slam Dunk (Tap any hole to place)', mult: 1.0 },
+      { id: 'extra_balls', label: '+2 Extra Balls Side Hole', mult: 1.0 },
+      { id: 'lose_ball',   label: '-1 Ball Side Hole (1.25x pts)', mult: 1.25 }
+    ]
+  }
+];
+
+const RAMP_Y = 320;
+const TARGET_X = 180;
+const TARGET_Y = 175;
+
+let level = 1;
+let score = 0;
+let targetScore = 150;
+let ballsLeft = 5;
+let isRolling = false;
+let gameOver = false;
+let rollTime = 0;
+let dragStart = null;
+let dragCurrent = null;
+let aimAngle = 0;
+let slamDunksLeft = 0;
+let dunkTargeting = false;
+let activeMod = null;
+let dieFace = 1;
+const popups = [];
+
+const ball = { x: 180, y: 515, r: 16, vx: 0, vy: 0, scale: 1, angle: 0 };
+
+function rollRoundModifier() {
+  const group = MODIFIER_GROUPS[Math.floor(Math.random() * MODIFIER_GROUPS.length)];
+  const item = group.items[Math.floor(Math.random() * group.items.length)];
+  activeMod = { group: group.name, ...item };
+  slamDunksLeft = activeMod.id === 'slam_dunk' ? 1 : 0;
+  dunkTargeting = false;
+  updateModUI();
+}
+
+function updateModUI() {
+  modBanner.innerHTML = `${activeMod.group}: <strong>${activeMod.label}</strong>`;
+  if (activeMod.id === 'slam_dunk' && slamDunksLeft > 0 && !gameOver) {
+    dunkBtn.style.display = 'inline-block';
+    dunkBtn.textContent = dunkTargeting ? 'Tap Any Hole Now!' : `Slam Dunk (${slamDunksLeft} left)`;
+    dunkBtn.classList.toggle('active', dunkTargeting);
+  } else {
+    dunkBtn.style.display = 'none';
+    dunkBtn.classList.remove('active');
+  }
+}
+
+function getHoleScale() {
+  return activeMod && activeMod.id === 'big_holes' ? 1.32 : 1.0;
+}
+
+function getBallRadius() {
+  const base = activeMod && activeMod.id === 'big_ball' ? 23 : 16;
+  return base * ball.scale;
+}
+
+function getTargetLayout() {
+  const s = getHoleScale();
+  const cornerR = 24 * s;
+  const specials = [];
+
+  if (activeMod && activeMod.id === 'extra_balls') {
+    specials.push({ x: 34, y: 175, r: cornerR, kind: 'plus2', label: '+2' });
+  } else if (activeMod && activeMod.id === 'lose_ball') {
+    specials.push({ x: 326, y: 175, r: cornerR, kind: 'minus1', label: '-1' });
+  }
+
+  return {
+    rings: [
+      { x: TARGET_X, y: TARGET_Y, r: 102 * s, pts: 10, layer: 1 },
+      { x: TARGET_X, y: TARGET_Y, r: 75 * s,  pts: 20, layer: 2 },
+      { x: TARGET_X, y: TARGET_Y, r: 49 * s,  pts: 30, layer: 3 },
+      { x: TARGET_X, y: TARGET_Y, r: 26 * s,  pts: 50, isHole: true }
+    ],
+    corners: [
+      { x: 68,  y: 74, r: cornerR, pts: 100 },
+      { x: 292, y: 74, r: cornerR, pts: 100 }
+    ],
+    specials
+  };
+}
+
+// ---------- RESISTOR ANTHEMS PLAYER + SYNTH FALLBACK ----------
+const bgAudio = new Audio();
+bgAudio.loop = true;
+bgAudio.volume = 0.65;
+
+let audioCtx = null;
+let musicOn = false;
+let usingFallbackSynth = false;
+let seqInterval = null;
+let step = 0;
+
+const melody = [523.25, 0, 659.25, 783.99, 0, 659.25, 587.33, 523.25, 440.00, 0, 523.25, 659.25, 587.33, 0, 392.00, 0];
+const bass   = [130.81, 130.81, 196.00, 196.00, 174.61, 174.61, 130.81, 130.81, 110.00, 110.00, 174.61, 174.61, 196.00, 196.00, 196.00, 146.83];
+
+function unlockSynth() {
+  if (!audioCtx) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) audioCtx = new AudioContextClass();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTone(freq, type, duration, vol = 0.14) {
+  if (!audioCtx || !musicOn || freq <= 0) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(vol, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration);
+}
+
+function startFallbackSynth() {
+  unlockSynth();
+  usingFallbackSynth = true;
+  clearInterval(seqInterval);
+  step = 0;
+  seqInterval = setInterval(() => {
+    playTone(melody[step % melody.length], 'square', 0.14, 0.1);
+    playTone(bass[step % bass.length], 'triangle', 0.16, 0.14);
+    step++;
+  }, 175);
+}
+
+function playSelectedTrack() {
+  bgAudio.src = trackSelect.value;
+  bgAudio.play().then(() => {
+    usingFallbackSynth = false;
+    clearInterval(seqInterval);
+  }).catch(() => {
+    startFallbackSynth();
+  });
+}
+
+function playSFX(type) {
+  if (!musicOn || !usingFallbackSynth) return;
+  if (type === 'roll') playTone(190, 'triangle', 0.14, 0.15);
+  if (type === 'score') {
+    playTone(587.33, 'square', 0.09, 0.14);
+    setTimeout(() => playTone(880, 'square', 0.2, 0.14), 85);
+  }
+  if (type === 'bonus') {
+    playTone(659.25, 'square', 0.08, 0.15);
+    setTimeout(() => playTone(987.77, 'square', 0.18, 0.15), 75);
+  }
+  if (type === 'miss') playTone(140, 'sawtooth', 0.2, 0.13);
+}
+
+audioBtn.addEventListener('click', () => {
+  musicOn = !musicOn;
+  audioBtn.textContent = musicOn ? 'Music: ON' : 'Music: OFF';
+  audioBtn.classList.toggle('active', musicOn);
+  if (musicOn) {
+    playSelectedTrack();
+  } else {
+    bgAudio.pause();
+    clearInterval(seqInterval);
+  }
+});
+
+trackSelect.addEventListener('change', () => {
+  if (musicOn) playSelectedTrack();
+});
+
+dunkBtn.addEventListener('click', () => {
+  if (activeMod && activeMod.id === 'slam_dunk' && slamDunksLeft > 0 && !isRolling && !gameOver) {
+    dunkTargeting = !dunkTargeting;
+    updateModUI();
+    draw();
+  }
+});
+
+rerollBtn.addEventListener('click', () => {
+  if (!isRolling && !gameOver) {
+    rollRoundModifier();
+    draw();
+  }
+});
+
+function spawnPopup(x, y, text, color = '#ffd166') {
+  popups.push({ x, y, text, color, life: 1.0 });
+}
+
+function drawCircle(x, y, r, fill) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function drawFeather(x, y, r, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle - 0.55);
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r * 1.35, r * 0.52, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-r * 1.5, 0);
+  ctx.lineTo(r * 1.15, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawDumbbell(x, y, r, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  // Bar
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(-r * 1.15, -r * 0.2, r * 2.3, r * 0.4);
+  // Plates
+  ctx.fillStyle = '#94a3b8';
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1.5;
+  [-r * 0.95, r * 0.65].forEach((px) => {
+    ctx.beginPath();
+    ctx.roundRect(px, -r * 0.72, r * 0.34, r * 1.44, 4);
+    ctx.fill();
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+function drawDiePips(size, face) {
+  const o = size * 0.24;
+  const r = Math.max(2, size * 0.085);
+  const coords = {
+    1: [[0, 0]],
+    2: [[-o, -o], [o, o]],
+    3: [[-o, -o], [0, 0], [o, o]],
+    4: [[-o, -o], [o, -o], [-o, o], [o, o]],
+    5: [[-o, -o], [o, -o], [0, 0], [-o, o], [o, o]],
+    6: [[-o, -o], [o, -o], [-o, 0], [o, 0], [-o, o], [o, o]]
+  }[face] || [[0, 0]];
+  coords.forEach(([px, py]) => drawCircle(px, py, r, '#f5f5f7'));
+}
+
+function draw() {
+  const theme = THEMES[themeSelect.value] || THEMES.blue;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = theme.lane;
+  ctx.fillRect(0, RAMP_Y, canvas.width, canvas.height - RAMP_Y);
+
+  const grad = ctx.createLinearGradient(0, 0, 0, RAMP_Y);
+  grad.addColorStop(0, theme.rampTop);
+  grad.addColorStop(1, theme.rampBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, RAMP_Y);
+
+  ctx.fillStyle = theme.lip;
+  ctx.fillRect(0, RAMP_Y - 5, canvas.width, 8);
+
+  const layout = getTargetLayout();
+  const mult = activeMod ? activeMod.mult : 1.0;
+
+  layout.rings.forEach((ring) => {
+    const colors = ring.isHole
+      ? { rim: theme.rim3, fill: theme.hole }
+      : ring.layer === 1
+        ? { rim: theme.rim1, fill: theme.ring1 }
+        : ring.layer === 2
+          ? { rim: theme.rim2, fill: theme.ring2 }
+          : { rim: theme.rim3, fill: theme.ring3 };
+
+    drawCircle(ring.x, ring.y + 5, ring.r, 'rgba(0,0,0,0.35)');
+    drawCircle(ring.x, ring.y, ring.r + 3, colors.rim);
+    drawCircle(ring.x, ring.y, ring.r, colors.fill);
+
+    ctx.fillStyle = ring.isHole ? '#ffd166' : theme.text;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const labelY = ring.isHole ? ring.y : ring.y - ring.r + 13;
+    ctx.fillText(String(Math.round(ring.pts * mult)), ring.x, labelY);
+  });
+
+  layout.corners.forEach((c) => {
+    drawCircle(c.x, c.y + 4, c.r + 3, 'rgba(0,0,0,0.45)');
+    drawCircle(c.x, c.y, c.r + 3, theme.rim3);
+    drawCircle(c.x, c.y, c.r, theme.hole);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.round(c.pts * mult)), c.x, c.y);
+  });
+
+  layout.specials.forEach((sp) => {
+    const accent = sp.kind === 'plus2' ? '#06d6a0' : '#ef476f';
+    drawCircle(sp.x, sp.y + 4, sp.r + 3, 'rgba(0,0,0,0.45)');
+    drawCircle(sp.x, sp.y, sp.r + 3, accent);
+    drawCircle(sp.x, sp.y, sp.r, '#11131a');
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sp.label, sp.x, sp.y);
+  });
+
+  if (dunkTargeting && !isRolling && !gameOver) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 183, 3, 0.16)';
+    ctx.fillRect(0, 0, canvas.width, RAMP_Y);
+    ctx.restore();
+  }
+
+  if (!isRolling && !gameOver && !dunkTargeting) {
+    ctx.save();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(ball.x, ball.y);
+    if (dragStart && dragCurrent) {
+      const dx = dragCurrent.x - dragStart.x;
+      const dy = Math.max(0, dragStart.y - dragCurrent.y);
+      ctx.lineTo(ball.x + dx * 0.85, ball.y - Math.min(dy, 220) * 0.85);
+    } else {
+      ctx.lineTo(ball.x + Math.sin(aimAngle) * 140, ball.y - Math.cos(aimAngle) * 140);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const r = getBallRadius();
+  ctx.beginPath();
+  ctx.ellipse(ball.x + 2, ball.y + r * 0.65, r * 0.9, r * 0.45, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.fill();
+
+  const modId = activeMod ? activeMod.id : 'none';
+  if (modId === 'light') {
+    drawFeather(ball.x, ball.y, r, ball.angle);
+  } else if (modId === 'heavy') {
+    drawDumbbell(ball.x, ball.y, r, ball.angle);
+  } else if (modId === 'die_ball') {
+    ctx.save();
+    ctx.translate(ball.x, ball.y);
+    ctx.rotate(ball.angle);
+    const side = r * 1.75;
+    ctx.fillStyle = '#090a0d';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-side / 2, -side / 2, side, side, 6);
+    ctx.fill();
+    ctx.stroke();
+    drawDiePips(side, dieFace);
+    ctx.restore();
+  } else {
+    const bGrad = ctx.createRadialGradient(
+      ball.x - r * 0.35, ball.y - r * 0.35, r * 0.08,
+      ball.x, ball.y, r
+    );
+    bGrad.addColorStop(0, '#4b4f58');
+    bGrad.addColorStop(0.55, '#14161a');
+    bGrad.addColorStop(1, '#050507');
+    drawCircle(ball.x, ball.y, r, bGrad);
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i];
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.font = 'bold 26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(p.text, p.x, p.y);
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, p.x, p.y);
+    ctx.restore();
+    p.y -= 1.2;
+    p.life -= 0.018;
+    if (p.life <= 0) popups.splice(i, 1);
+  }
+}
+
+function finishTurn(scored) {
+  isRolling = false;
+  rollTime = 0;
+  ballsLeft = Math.max(0, ballsLeft - 1);
+  updateUI();
+
+  ball.x = 180;
+  ball.y = 515;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.scale = 1;
+  ball.angle = 0;
+
+  draw();
+  if (!scored) playSFX('miss');
+
+  if (ballsLeft <= 0) {
+    gameOver = true;
+    showEndScreen();
+  }
+}
+
+function update() {
+  if (isRolling) {
+    rollTime++;
+    const modId = activeMod ? activeMod.id : 'none';
+    const friction = modId === 'heavy' ? 0.995 : (modId === 'light' ? 0.984 : 0.990);
+    const bounce = modId === 'bouncy' ? -0.96 : -0.72;
+
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+    ball.angle += (ball.vx + ball.vy) * 0.02;
+
+    if (modId === 'die_ball' && rollTime % 8 === 0) {
+      dieFace = (dieFace % 6) + 1;
+    }
+
+    if (ball.y < RAMP_Y) {
+      const gravity = 0.22 * (modId === 'light' ? 0.90 : (modId === 'heavy' ? 1.14 : 1.0));
+      ball.vy += gravity;
+      const progress = Math.max(0, Math.min(1, (RAMP_Y - ball.y) / RAMP_Y));
+      ball.scale = 1 - progress * 0.22;
+    } else {
+      ball.scale = 1;
+    }
+
+    ball.vx *= friction;
+    ball.vy *= friction;
+
+    const r = getBallRadius();
+    if (ball.x - r < 0) { ball.x = r; ball.vx *= bounce; }
+    if (ball.x + r > canvas.width) { ball.x = canvas.width - r; ball.vx *= bounce; }
+    if (ball.y - r < 0) { ball.y = r; ball.vy *= -0.5; }
+
+    const speed = Math.hypot(ball.vx, ball.vy);
+    if (ball.y < RAMP_Y) {
+      const layout = getTargetLayout();
+      const mult = activeMod ? activeMod.mult : 1.0;
+
+      for (const sp of layout.specials) {
+        if (Math.hypot(ball.x - sp.x, ball.y - sp.y) < sp.r && speed < 11) {
+          if (sp.kind === 'plus2') {
+            ballsLeft += 2;
+            spawnPopup(sp.x, sp.y - 12, '+2 BALLS!', '#06d6a0');
+            playSFX('bonus');
+            isRolling = false;
+            ball.x = 180; ball.y = 515; ball.vx = 0; ball.vy = 0; ball.scale = 1; ball.angle = 0;
+            updateUI();
+            draw();
+            return requestAnimationFrame(update);
+          } else {
+            ballsLeft = Math.max(0, ballsLeft - 1);
+            spawnPopup(sp.x, sp.y - 12, '-1 BALL!', '#ef476f');
+            finishTurn(false);
+            return requestAnimationFrame(update);
+          }
+        }
+      }
+
+      for (const c of layout.corners) {
+        if (Math.hypot(ball.x - c.x, ball.y - c.y) < c.r && speed < 11) {
+          const pts = Math.round(c.pts * mult);
+          score += pts;
+          spawnPopup(c.x, c.y - 10, `+${pts}!`, '#06d6a0');
+          playSFX('score');
+          finishTurn(true);
+          return requestAnimationFrame(update);
+        }
+      }
+
+      if (speed < 0.75 && rollTime > 12) {
+        let awarded = 0;
+        for (let i = layout.rings.length - 1; i >= 0; i--) {
+          const ring = layout.rings[i];
+          if (Math.hypot(ball.x - ring.x, ball.y - ring.y) <= ring.r) {
+            awarded = Math.round(ring.pts * mult);
+            break;
+          }
+        }
+        if (awarded > 0) {
+          score += awarded;
+          spawnPopup(ball.x, ball.y - 15, `+${awarded}`, '#ffd166');
+          playSFX('score');
+          finishTurn(true);
+        } else {
+          spawnPopup(ball.x, ball.y - 15, 'MISS', '#ef476f');
+          finishTurn(false);
+        }
+        return requestAnimationFrame(update);
+      }
+    }
+
+    if (ball.y > canvas.height + 20 || (rollTime > 45 && speed < 0.35 && ball.y >= RAMP_Y)) {
+      spawnPopup(180, 420, 'SHORT!', '#ef476f');
+      finishTurn(false);
+    }
+  }
+
+  draw();
+  requestAnimationFrame(update);
+}
+
+function showEndScreen() {
+  const msg = document.getElementById('message');
+  const title = document.getElementById('msg-title');
+  const body = document.getElementById('msg-body');
+  const btn = document.getElementById('msg-btn');
+  msg.style.display = 'block';
+
+  if (score >= targetScore) {
+    title.textContent = `Level ${level} Clear!`;
+    body.textContent = `Score: ${score} / ${targetScore}. Ready for Level ${level + 1}?`;
+    btn.textContent = 'Next Level';
+  } else {
+    title.textContent = 'Out of Balls!';
+    body.textContent = `Score: ${score} / ${targetScore}. Try the round again!`;
+    btn.textContent = 'Retry Round';
+  }
+}
+
+function nextAction() {
+  document.getElementById('message').style.display = 'none';
+  if (score >= targetScore) {
+    level++;
+    targetScore = Math.round(targetScore * 1.35);
+  }
+  score = 0;
+  ballsLeft = 5;
+  gameOver = false;
+  rollRoundModifier();
+  updateUI();
+}
+
+function updateUI() {
+  document.getElementById('lvl').textContent = String(level);
+  document.getElementById('score').textContent = String(score);
+  document.getElementById('target').textContent = String(targetScore);
+  document.getElementById('balls').textContent = String(ballsLeft);
+  updateModUI();
+}
+
+function getPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  const pt = e.touches && e.touches.length ? e.touches[0] : (e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e);
+  return {
+    x: (pt.clientX - rect.left) * (canvas.width / rect.width),
+    y: (pt.clientY - rect.top) * (canvas.height / rect.height)
+  };
+}
+
+function trySlamDunk(pos) {
+  const layout = getTargetLayout();
+  const mult = activeMod ? activeMod.mult : 1.0;
+
+  for (const sp of layout.specials) {
+    if (Math.hypot(pos.x - sp.x, pos.y - sp.y) <= sp.r + 14) {
+      slamDunksLeft = 0;
+      dunkTargeting = false;
+      if (sp.kind === 'plus2') {
+        ballsLeft += 2;
+        spawnPopup(sp.x, sp.y - 12, 'DUNK +2 BALLS!', '#06d6a0');
+        playSFX('bonus');
+      } else {
+        ballsLeft = Math.max(0, ballsLeft - 1);
+        spawnPopup(sp.x, sp.y - 12, 'DUNK -1 BALL!', '#ef476f');
+        playSFX('miss');
+      }
+      finishTurn(sp.kind === 'plus2');
+      return true;
+    }
+  }
+  for (const c of layout.corners) {
+    if (Math.hypot(pos.x - c.x, pos.y - c.y) <= c.r + 14) {
+      const pts = Math.round(c.pts * mult);
+      score += pts;
+      slamDunksLeft = 0;
+      dunkTargeting = false;
+      spawnPopup(c.x, c.y - 12, `DUNK +${pts}!`, '#06d6a0');
+      playSFX('score');
+      finishTurn(true);
+      return true;
+    }
+  }
+  for (let i = layout.rings.length - 1; i >= 0; i--) {
+    const ring = layout.rings[i];
+    if (Math.hypot(pos.x - ring.x, pos.y - ring.y) <= ring.r + 8) {
+      const pts = Math.round(ring.pts * mult);
+      score += pts;
+      slamDunksLeft = 0;
+      dunkTargeting = false;
+      spawnPopup(ring.x, ring.y - 12, `DUNK +${pts}!`, '#ffd166');
+      playSFX('score');
+      finishTurn(true);
+      return true;
+    }
+  }
+  return false;
+}
+
+function launchBall(vx, vy) {
+  const modId = activeMod ? activeMod.id : 'none';
+  const speedScale = modId === 'heavy' ? 1.28 : (modId === 'light' ? 0.82 : 1.0);
+  ball.vx = vx * speedScale;
+  ball.vy = vy * speedScale;
+  isRolling = true;
+  rollTime = 0;
+  dunkTargeting = false;
+  updateModUI();
+  playSFX('roll');
+}
+
+function onStart(e) {
+  if (isRolling || gameOver) return;
+  const pos = getPos(e);
+  if (dunkTargeting) {
+    e.preventDefault();
+    trySlamDunk(pos);
+    return;
+  }
+  dragStart = pos;
+  dragCurrent = dragStart;
+}
+
+function onMove(e) {
+  if (!dragStart || isRolling || dunkTargeting) return;
+  e.preventDefault();
+  dragCurrent = getPos(e);
+}
+
+function onEnd() {
+  if (!dragStart || !dragCurrent || isRolling || dunkTargeting) return;
+  const dy = dragStart.y - dragCurrent.y;
+  const dx = dragCurrent.x - dragStart.x;
+  if (dy > 20) {
+    launchBall(dx * 0.075, -Math.min(dy * 0.115, 19.5));
+  }
+  dragStart = null;
+  dragCurrent = null;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (isRolling || gameOver) return;
+  if (e.key === 'ArrowLeft') aimAngle = Math.max(-0.55, aimAngle - 0.06);
+  if (e.key === 'ArrowRight') aimAngle = Math.min(0.55, aimAngle + 0.06);
+  if (e.key === ' ' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const power = 15.5;
+    launchBall(Math.sin(aimAngle) * power * 0.65, -Math.cos(aimAngle) * power);
+  }
+});
+
+canvas.addEventListener('mousedown', onStart);
+window.addEventListener('mousemove', onMove);
+window.addEventListener('mouseup', onEnd);
+
+canvas.addEventListener('touchstart', onStart, { passive: false });
+window.addEventListener('touchmove', onMove, { passive: false });
+window.addEventListener('touchend', onEnd);
+
+themeSelect.addEventListener('change', draw);
+
+rollRoundModifier();
+updateUI();
+update();
+</script>
+</body>
+</html>
